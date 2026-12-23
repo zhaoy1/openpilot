@@ -6,6 +6,7 @@ from opendbc.car.rivian.fingerprints import FW_VERSIONS
 from opendbc.car.rivian.interface import CarInterface
 from opendbc.car.rivian.values import CAR, R1S_WHEELBASE, WMI, ModelLine, ModelYear, match_fw_to_car_fuzzy, \
                                        set_model_line_specs
+from opendbc.sunnypilot.car.rivian.values import RivianFlagsSP
 
 GearShifter = structs.CarState.GearShifter
 D, R, P = GearShifter.drive, GearShifter.reverse, GearShifter.park
@@ -118,3 +119,33 @@ class TestLongitudinal(unittest.TestCase):
       CS.out = structs.CarState(cruiseState={"enabled": True}, **pedals)
       dat = next(d for a, d, _ in CI.CC.update(cc, structs.CarControlSP(), CS, 0)[1] if a == 0x160)
       assert round(((dat[2] << 3) | (dat[3] >> 5)) * 0.01 - 10.24, 2) == accel, pedals
+
+
+class TestStalkHiddenFromAcm(unittest.TestCase):
+  @staticmethod
+  def _acm_sees(request, cruise, harness=False, cancel=False):
+    CP = CarInterface.get_non_essential_params(CAR.RIVIAN_R1)
+    CP.openpilotLongitudinalControl = True
+    CP_SP = structs.CarParamsSP()
+    if harness:
+      CP_SP.flags |= RivianFlagsSP.LONGITUDINAL_HARNESS_UPGRADE.value
+    CI = CarInterface(CP, CP_SP)
+    CS, vl = CI.CS, {b: CI.can_parsers[b].vl for b in (Bus.pt, Bus.cam)}
+    CS.acm_lka_hba_cmd, CS.sccm_wheel_touch = vl[Bus.cam]["ACM_lkaHbaCmd"], vl[Bus.pt]["SCCM_WheelTouch"]
+    CS.vdm_adas_status = [dict(vl[Bus.pt]["VDM_AdasSts"], VDM_UserAdasRequest=request)]
+    CS.out = structs.CarState(gearShifter=D, cruiseState={"enabled": cruise})
+    cc = structs.CarControl(enabled=cruise, cruiseControl={"cancel": cancel}).as_reader()
+    msgs = [(d, b) for a, d, b in CI.CC.update(cc, structs.CarControlSP(), CS, 0)[1] if a == 0x162]
+    assert len(msgs) == 1 and msgs[0][1] == 2
+    return msgs[0][0][7] & 0x7
+
+  def test_down_hidden_only_while_cruise_is_on(self):
+    for down in (3, 4):
+      assert self._acm_sees(down, cruise=True) == 0
+      assert self._acm_sees(down, cruise=False) == down  # engages the ACM
+      assert self._acm_sees(down, cruise=True, harness=True) == down  # unchanged with the harness
+
+  def test_cancel_always_reaches_the_acm(self):
+    for up in (1, 2):
+      assert self._acm_sees(up, cruise=True) == up
+    assert self._acm_sees(3, cruise=True, cancel=True) == 1  # openpilot's own cancel wins over a set speed press

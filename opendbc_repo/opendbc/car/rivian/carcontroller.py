@@ -8,6 +8,7 @@ from opendbc.car.rivian.riviancan import create_lka_steering, create_longitudina
 from opendbc.car.rivian.values import CarControllerParams, RivianFlags
 
 from opendbc.sunnypilot.car.rivian.mads import MadsCarController
+from opendbc.sunnypilot.car.rivian.values import RivianFlagsSP
 
 GearShifter = structs.CarState.GearShifter
 
@@ -90,9 +91,12 @@ class CarController(CarControllerBase, MadsCarController):
       block_engage = not self.openpilot_engageable and not CS.out.cruiseState.enabled
       self.update_engage_feedback(CS, block_engage)
 
+      # without the longitudinal harness the stalk also sets the speed (CarStateExt), hide that from the ACM
+      hide_down = CS.out.cruiseState.enabled and not (self.CP_SP.flags & RivianFlagsSP.LONGITUDINAL_HARNESS_UPGRADE)
+
       # keep the stock ACM from winding up its unactuated request
       for msg in CS.vdm_adas_status:
-        can_sends.append(create_adas_status(self.packer, msg, interface_status, 0 if CC.enabled else None, block_engage))
+        can_sends.append(create_adas_status(self.packer, msg, interface_status, 0 if CC.enabled else None, block_engage, hide_down))
     else:
       for msg in CS.vdm_adas_status:
         can_sends.append(create_adas_status(self.packer, msg, interface_status))

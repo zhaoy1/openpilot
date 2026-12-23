@@ -18,6 +18,8 @@ ButtonType = structs.CarState.ButtonEvent.Type
 
 MAX_SET_SPEED = 85 * CV.MPH_TO_MS
 MIN_SET_SPEED = 20 * CV.MPH_TO_MS
+STALK_HOLD_FRAMES = 50     # 0.5 s at 100 Hz
+STALK_HOLD_STEP = 5        # mph
 TSR_SPEED_MAX = 252        # ACM_tsrSpdDisClsMain: 1-252 a limit in cluster units, 0 none shown, 253 unlimited, 254/255 reserved/invalid
 TSR_SPEED_UNLIMITED = 253
 
@@ -34,7 +36,8 @@ class CarStateExt:
     self.increase_counter = 0
     self.decrease_counter = 0
     self.stalk = 0
-    self.stalk_down_prev = False
+    self.stalk_down_counter = 0
+    self.stalk_engaging = True
     self.lkas_pending = False
     self.speed_limit = 0.  # m/s, last posted limit from the ACM's sign recognition
 
@@ -129,16 +132,31 @@ class CarStateExt:
 
   def update_longitudinal_stock(self, ret: structs.CarState, cp: CANParser) -> None:
     """set speed without the longitudinal harness: its steering wheel buttons aren't on the stock harness's buses, so the
-    gear stalk sets it, like AdventurePilot's stock-harness build. Engaging sets it to the current speed; each tap down
-    raises it to the current speed (never lowers it); to go slower, cancel and engage again. Without this it stays at
-    carstate's 145 km/h (90 mph)."""
+    gear stalk sets it. Engaging sets it to the current speed. While engaged, a tap down adds 1 mph, or with the gas
+    pressed above the set speed takes the current speed; holding down goes to the next 5 mph every 0.5 s. To go slower,
+    cancel and engage again. The carcontroller hides these presses from the stock ACM."""
     # VDM_UserAdasRequest: 0=IDLE, 1=UP_1, 2=UP_2, 3=DOWN_1, 4=DOWN_2
     stalk_down = int(cp.vl["VDM_AdasSts"]["VDM_UserAdasRequest"]) in (3, 4)
+
     if not ret.cruiseState.enabled:
       self.set_speed = ret.vEgoCluster
-    elif stalk_down and not self.stalk_down_prev:
-      self.set_speed = max(self.set_speed, ret.vEgoCluster)
-    self.stalk_down_prev = stalk_down
+      self.stalk_down_counter = 0
+      self.stalk_engaging = True
+    elif self.stalk_engaging:
+      # the press that engaged isn't an adjustment, wait for its release
+      self.stalk_engaging = stalk_down
+    elif stalk_down:
+      self.stalk_down_counter += 1
+      if self.stalk_down_counter % STALK_HOLD_FRAMES == 0:
+        set_speed_mph = round(self.set_speed * CV.MS_TO_MPH, 2)  # rounded, so 50 mph goes to 55 and not to 50 again
+        self.set_speed = (math.floor(set_speed_mph / STALK_HOLD_STEP) + 1) * STALK_HOLD_STEP * CV.MPH_TO_MS
+    else:
+      if 0 < self.stalk_down_counter < STALK_HOLD_FRAMES:
+        if ret.gasPressed and ret.vEgoCluster > self.set_speed:
+          self.set_speed = ret.vEgoCluster
+        else:
+          self.set_speed += CV.MPH_TO_MS
+      self.stalk_down_counter = 0
 
     self.set_speed = max(MIN_SET_SPEED, min(self.set_speed, MAX_SET_SPEED))
     ret.cruiseState.speed = self.set_speed
