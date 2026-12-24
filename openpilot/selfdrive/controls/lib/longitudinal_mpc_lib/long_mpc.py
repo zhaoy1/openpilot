@@ -40,6 +40,10 @@ A_CHANGE_COST = 200.
 DANGER_ZONE_COST = 100.
 CRASH_DISTANCE = .25
 LEAD_DANGER_FACTOR = 0.75
+# EVPilot: share of the comfort distance the MPC protects, by closing speed on the lead (m/s). Upstream keeps 0.75 throughout;
+# protecting more while closing in brakes earlier for a slowing lead and leaves steady following as it was.
+LEAD_DANGER_FACTOR_BP = [0., 2., 4., 7.]
+LEAD_DANGER_FACTOR_V = [0.8, 0.82, 0.88, 0.92]
 LIMIT_COST = 1e6
 ACADOS_SOLVER_TYPE = 'SQP_RTI'
 
@@ -80,6 +84,11 @@ def get_T_FOLLOW(personality=log.LongitudinalPersonality.standard):
     return 1.25
   else:
     raise NotImplementedError("Longitudinal personality not supported")
+
+def get_lead_danger_factor(v_ego, radarstate):
+  leads = [lead for lead in (radarstate.leadOne, radarstate.leadTwo) if lead.present]
+  closing_speed = v_ego - min(leads, key=lambda lead: lead.dRel).vLead if leads else 0.
+  return float(np.interp(closing_speed, LEAD_DANGER_FACTOR_BP, LEAD_DANGER_FACTOR_V))
 
 def get_stopped_equivalence_factor(v_lead, brake=COMFORT_BRAKE):
   return (v_lead**2) / (2 * brake)
@@ -356,7 +365,7 @@ class LongitudinalMpc:
     self.params[:,2] = np.min(x_obstacles, axis=1) + self.follow_buffer_removed
     self.params[:,3] = np.copy(self.a_prev)
     self.params[:,4] = t_follow
-    self.params[:,5] = LEAD_DANGER_FACTOR
+    self.params[:,5] = get_lead_danger_factor(self.x0[1], radarstate)
 
     self.run()
     if (np.any(lead_xv_0[FCW_IDXS,0] - self.x_sol[FCW_IDXS,0] < CRASH_DISTANCE) and
