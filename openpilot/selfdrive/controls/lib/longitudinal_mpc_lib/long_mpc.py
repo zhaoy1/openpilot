@@ -9,6 +9,7 @@ from openpilot.common.swaglog import cloudlog
 # WARNING: imports outside of constants will not trigger a rebuild
 from openpilot.selfdrive.modeld.constants import index_function, ModelConstants
 from openpilot.selfdrive.controls.radard import _LEAD_ACCEL_TAU
+from openpilot.sunnypilot.selfdrive.controls.lib.closing_gap import ClosingGap
 
 if __name__ == '__main__':  # generating code
   from acados.acados_template import AcadosModel, AcadosOcp, AcadosOcpSolver
@@ -85,9 +86,9 @@ def get_T_FOLLOW(personality=log.LongitudinalPersonality.standard):
   else:
     raise NotImplementedError("Longitudinal personality not supported")
 
-def get_lead_danger_factor(v_ego, radarstate):
-  leads = [lead for lead in (radarstate.leadOne, radarstate.leadTwo) if lead.present]
-  closing_speed = v_ego - min(leads, key=lambda lead: lead.dRel).vLead if leads else 0.
+def get_lead_danger_factor(v_ego, radarstate, v_corrections=(0., 0.)):
+  leads = [(lead.dRel, lead.vLead - v_corr) for lead, v_corr in zip((radarstate.leadOne, radarstate.leadTwo), v_corrections, strict=True) if lead.present]
+  closing_speed = v_ego - min(leads)[1] if leads else 0.
   return float(np.interp(closing_speed, LEAD_DANGER_FACTOR_BP, LEAD_DANGER_FACTOR_V))
 
 def get_stopped_equivalence_factor(v_lead, brake=COMFORT_BRAKE):
@@ -228,6 +229,7 @@ class LongitudinalMpc:
     self.dt = dt
     self.solver = AcadosOcpSolverCython(MODEL_NAME, ACADOS_SOLVER_TYPE, N)
     self.follow_buffer_removed = np.zeros(N+1)  # EVPilot: metres taken off STOP_DISTANCE per node, see follow_buffer.py
+    self.closing_gaps = (ClosingGap(), ClosingGap())  # EVPilot: leadOne and leadTwo, see closing_gap.py
     self.reset()
     self.source = LongitudinalPlanSource.cruise
 
@@ -295,11 +297,11 @@ class LongitudinalMpc:
     x_lead_traj = x_lead + np.cumsum(T_DIFFS * v_lead_traj)
     return np.column_stack((x_lead_traj, v_lead_traj))
 
-  def process_lead(self, model_lead, radar_lead):
+  def process_lead(self, model_lead, radar_lead, v_correction=0.):
     v_ego = self.x0[1]
     if radar_lead is not None and radar_lead.present:
       x_lead = radar_lead.dRel
-      v_lead = radar_lead.vLead
+      v_lead = radar_lead.vLead - v_correction
       a_lead = radar_lead.aLeadK
       a_lead_tau = radar_lead.aLeadTau
       model_prob = radar_lead.modelProb
@@ -343,8 +345,10 @@ class LongitudinalMpc:
   def update(self, modelV2, radarstate, personality=log.LongitudinalPersonality.standard):
     t_follow = get_T_FOLLOW(personality)
 
-    lead_xv_0 = self.process_lead(modelV2.leadsV3[0] if modelV2 is not None else None, radarstate.leadOne)
-    lead_xv_1 = self.process_lead(modelV2.leadsV3[1] if modelV2 is not None else None, radarstate.leadTwo)
+    model_leads = [modelV2.leadsV3[i] if modelV2 is not None else None for i in range(2)]
+    v_corrections = [gap.update(lead) for gap, lead in zip(self.closing_gaps, (radarstate.leadOne, radarstate.leadTwo), strict=True)]
+    lead_xv_0 = self.process_lead(model_leads[0], radarstate.leadOne, v_corrections[0])
+    lead_xv_1 = self.process_lead(model_leads[1], radarstate.leadTwo, v_corrections[1])
 
     # To estimate a safe distance from a moving lead, we calculate how much stopping
     # distance that lead needs as a minimum. We can add that to the current distance
@@ -365,10 +369,12 @@ class LongitudinalMpc:
     self.params[:,2] = np.min(x_obstacles, axis=1) + self.follow_buffer_removed
     self.params[:,3] = np.copy(self.a_prev)
     self.params[:,4] = t_follow
-    self.params[:,5] = get_lead_danger_factor(self.x0[1], radarstate)
+    self.params[:,5] = get_lead_danger_factor(self.x0[1], radarstate, v_corrections)
 
     self.run()
-    if (np.any(lead_xv_0[FCW_IDXS,0] - self.x_sol[FCW_IDXS,0] < CRASH_DISTANCE) and
+    # The collision warning keeps using the reported lead speed, so a corrected one can't cause false warnings
+    lead_xv_fcw = self.process_lead(model_leads[0], radarstate.leadOne) if v_corrections[0] > 0. else lead_xv_0
+    if (np.any(lead_xv_fcw[FCW_IDXS,0] - self.x_sol[FCW_IDXS,0] < CRASH_DISTANCE) and
             radarstate.leadOne.modelProb > 0.9):
       self.crash_cnt += 1
     else:
