@@ -730,7 +730,7 @@
               "key": "FollowBufferReduced",
               "widget": "toggle",
               "title": "Closer Following Gap",
-              "description": "openpilot keeps 20 ft on top of the follow time at every speed. With this on, it keeps 10 ft at stops and up to 25 mph, and 13 ft from 45 mph.",
+              "description": "openpilot keeps 20 ft on top of the follow time at every speed. With this on, it keeps 10 ft at stops and up to 25 mph, and is back to 20 ft by 45 mph, so highway following doesn't change.",
               "enablement": [
                 {
                   "type": "capability",
