@@ -65,7 +65,7 @@ class CruiseLayout(Widget):
     self.follow_buffer_toggle = toggle_item_sp(
       title=tr("Closer Following Gap"),
       description=tr("openpilot keeps 20 ft on top of the follow time at every speed. With this on, it keeps 10 ft at stops and up to 25 mph, " +
-                     "and is back to 20 ft by 45 mph, so highway following doesn't change."),
+                     "and 13 ft from 45 mph."),
       param="FollowBufferReduced")
 
     self.custom_acc_toggle = toggle_item_sp(

@@ -6,9 +6,9 @@ from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import STOP_DISTANCE
 
 # The MPC keeps STOP_DISTANCE (6 m) on top of the follow time at every speed, which is also its whole gap behind a stopped car.
-# Closer gap: 3 m at stops and in town, back to the full 6 m by 45 mph, so highway following doesn't change.
+# Closer gap: 3 m at stops and in town, 4 m from 45 mph.
 BUFFER_BP = [25. * CV.MPH_TO_MS, 45. * CV.MPH_TO_MS]
-BUFFER_V = [3., STOP_DISTANCE]
+BUFFER_V = [3., 4.]
 
 
 class FollowBuffer:

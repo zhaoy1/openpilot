@@ -37,11 +37,11 @@ def test_off_keeps_the_full_buffer(buffer):
   assert np.all(fb.update(np.linspace(0., 35., 33)) == 0.)
 
 
-@pytest.mark.parametrize("mph, gap", [(0., 3.), (10., 3.), (25., 3.), (35., 4.5), (45., 6.), (75., 6.)])
-def test_on_keeps_3_m_at_stops_and_the_full_buffer_from_45_mph(buffer, mph, gap):
+@pytest.mark.parametrize("mph, gap", [(0., 3.), (10., 3.), (25., 3.), (35., 3.5), (45., 4.), (75., 4.)])
+def test_on_keeps_3_m_at_stops_and_4_m_from_45_mph(buffer, mph, gap):
   assert kept(buffer(True), mph) == pytest.approx(gap)
 
 
 def test_never_adds_distance(buffer):
   removed = buffer(True).update(np.linspace(0., 40., 81))
-  assert np.all(removed >= 0.) and np.all(removed <= 3.)
+  assert np.all(removed >= 2.) and np.all(removed <= 3.)
